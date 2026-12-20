@@ -5,6 +5,23 @@ set -Eeuo pipefail
 
 cd "${GITHUB_WORKSPACE}/${INPUT_WORKING_DIRECTORY}" || exit
 
+# extract_zip <zip file> <destination directory>
+# Uses unzip when available. Some runners (e.g. recent windows-latest images)
+# don't ship unzip, so fall back to the bsdtar bundled with Windows, which can
+# read zip archives (Git Bash's own tar is GNU tar and cannot).
+extract_zip() {
+  local zip_file="$1" dest_dir="$2"
+  mkdir -p "${dest_dir}"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -o "${zip_file}" -d "${dest_dir}"
+  elif [[ "${os}" == "windows" ]]; then
+    "$(cygpath -S)/tar.exe" -xf "$(cygpath -w "${zip_file}")" -C "$(cygpath -w "${dest_dir}")"
+  else
+    echo "unzip is required to extract ${zip_file}, but it was not found." >&2
+    return 1
+  fi
+}
+
 echo '::group::Preparing'
   unameOS="$(uname -s)"
   case "${unameOS}" in
@@ -53,7 +70,7 @@ echo "::group:: Installing tflint (${tflint_version}) ... https://github.com/ter
     --location "https://github.com/terraform-linters/tflint/releases/download/${tflint_version}/tflint_${os}_${arch}.zip" \
     --output "${TEMP_PATH}/tflint.zip"
 
-  unzip -u "${TEMP_PATH}/tflint.zip" -d "${TEMP_PATH}/temp-tflint"
+  extract_zip "${TEMP_PATH}/tflint.zip" "${TEMP_PATH}/temp-tflint"
   test ! -d "${TFLINT_PATH}" && install -d "${TFLINT_PATH}"
   install "${TEMP_PATH}/temp-tflint/tflint" "${TFLINT_PATH}"
   rm -rf "${TEMP_PATH}/tflint.zip" "${TEMP_PATH}/temp-tflint"
@@ -67,7 +84,7 @@ for RULESET in ${INPUT_TFLINT_RULESETS}; do
     curl --silent --show-error --fail \
       --location "${REPOSITORY}"/releases/latest/download/"${PLUGIN}"_"${os}"_"${arch}".zip \
       --output "${PLUGIN}".zip \
-    && unzip "${PLUGIN}".zip -d "${TFLINT_PLUGIN_DIR}" && rm "${PLUGIN}".zip
+    && extract_zip "${PLUGIN}".zip "${TFLINT_PLUGIN_DIR}" && rm "${PLUGIN}".zip
   echo '::endgroup::'
 done
 
